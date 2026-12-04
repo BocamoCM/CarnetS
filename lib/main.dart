@@ -1,11 +1,15 @@
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'picker/picker.dart';
 
 const navy = Color(0xFF19234A);
 const red = Color(0xFFC81E28);
@@ -80,11 +84,34 @@ class _CarnetPageState extends State<CarnetPage> {
     );
     if (picked == null) return;
 
-    // Guardamos la foto dentro de la app (funciona en Android, iOS y web)
-    final bytes = await picked.readAsBytes();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefKey, base64Encode(bytes));
+    await _guardarFoto(await picked.readAsBytes());
+  }
+
+  /// Reduce la foto (para que quepa en el almacenamiento del navegador)
+  /// y la guarda dentro de la app. Funciona en Android, iOS y web.
+  Future<void> _guardarFoto(Uint8List original) async {
+    final bytes = await _reducir(original);
     setState(() => _foto = bytes);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefKey, base64Encode(bytes));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('La foto se ve, pero no se ha podido guardar para la próxima vez.'),
+      ));
+    }
+  }
+
+  Future<Uint8List> _reducir(Uint8List bytes) async {
+    try {
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 600);
+      final frame = await codec.getNextFrame();
+      final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+      return data?.buffer.asUint8List() ?? bytes;
+    } catch (_) {
+      return bytes;
+    }
   }
 
   Future<void> _quitarFoto() async {
@@ -132,6 +159,22 @@ class _CarnetPageState extends State<CarnetPage> {
     );
   }
 
+  Widget _botonFoto() {
+    final boton = FilledButton.icon(
+      onPressed: kIsWeb ? () {} : _menuFoto,
+      icon: const Icon(Icons.add_a_photo),
+      label: Text(_foto == null ? 'Subir mi foto' : 'Cambiar foto'),
+    );
+    if (!kIsWeb) return boton;
+    // En web, el toque lo recibe un <input type="file"> invisible encima del botón
+    return Stack(
+      children: [
+        IgnorePointer(child: boton),
+        Positioned.fill(child: webFilePicker(onPicked: _guardarFoto)),
+      ],
+    );
+  }
+
   void _ensenar() {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => PantallaCompleta(foto: _foto)),
@@ -148,13 +191,19 @@ class _CarnetPageState extends State<CarnetPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Carnet(foto: _foto, onFotoTap: _menuFoto),
-              const SizedBox(height: 28),
-              FilledButton.icon(
-                onPressed: _menuFoto,
-                icon: const Icon(Icons.add_a_photo),
-                label: Text(_foto == null ? 'Subir mi foto' : 'Cambiar foto'),
+              Carnet(
+                foto: _foto,
+                onFotoTap: kIsWeb ? null : _menuFoto,
+                fotoTapTarget: kIsWeb ? webFilePicker(onPicked: _guardarFoto) : null,
               ),
+              const SizedBox(height: 28),
+              _botonFoto(),
+              if (kIsWeb && _foto != null)
+                TextButton.icon(
+                  onPressed: _quitarFoto,
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Quitar foto'),
+                ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: _ensenar,
@@ -215,9 +264,10 @@ class _PantallaCompletaState extends State<PantallaCompleta> {
 
 /// El carnet, dibujado en milímetros reales (85,6 × 54 mm) y escalado.
 class Carnet extends StatefulWidget {
-  const Carnet({super.key, this.foto, this.onFotoTap});
+  const Carnet({super.key, this.foto, this.onFotoTap, this.fotoTapTarget});
   final Uint8List? foto;
   final VoidCallback? onFotoTap;
+  final Widget? fotoTapTarget;
 
   @override
   State<Carnet> createState() => _CarnetState();
@@ -345,7 +395,8 @@ class _CarnetState extends State<Carnet> with SingleTickerProviderStateMixin {
                         border: Border.all(color: navy, width: 0.6 * mm),
                         borderRadius: BorderRadius.circular(1.2 * mm),
                       ),
-                      child: ClipRRect(
+                      child: Stack(fit: StackFit.expand, children: [
+                      ClipRRect(
                         borderRadius: BorderRadius.circular(0.6 * mm),
                         child: foto == null
                             ? Center(
@@ -369,6 +420,8 @@ class _CarnetState extends State<Carnet> with SingleTickerProviderStateMixin {
                                 ),
                               ),
                       ),
+                      if (widget.fotoTapTarget != null) widget.fotoTapTarget!,
+                      ]),
                     ),
                   ),
                 ),
