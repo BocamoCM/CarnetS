@@ -1,4 +1,4 @@
-name: Compilar APK Android
+name: Compilar APK y web
 
 on:
   push:
@@ -7,9 +7,16 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
+  android:
+    name: APK Android
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,20 +24,19 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      # Genera la carpeta android/ si no está en el repo (no sobrescribe lib/ ni pubspec.yaml)
+      # Genera lo que falte de la plataforma Android (no sobrescribe lib/, web/ ni pubspec.yaml)
       - name: Generar plataforma Android
         run: |
-          if [ ! -d android ]; then
-            flutter create --platforms=android --org com.bocamo --project-name carnet_subnormal .
-            rm -rf test
-          fi
+          flutter create --platforms=android --org com.bocamo --project-name carnet_subnormal .
+          rm -rf test
+          sed -i 's/android:label="carnet_subnormal"/android:label="Carnet Subnormal"/' android/app/src/main/AndroidManifest.xml
 
       - run: flutter pub get
 
@@ -48,3 +54,36 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: Carnet Subnormal (build ${{ github.run_number }})
           files: build/app/outputs/flutter-apk/app-release.apk
+
+  web:
+    name: Web (GitHub Pages)
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generar plataforma web
+        run: |
+          flutter create --platforms=web --org com.bocamo --project-name carnet_subnormal .
+          rm -rf test
+
+      - run: flutter pub get
+
+      - name: Compilar web
+        run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

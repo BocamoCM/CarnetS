@@ -1,10 +1,10 @@
-import 'dart:io';
+import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const navy = Color(0xFF19234A);
@@ -51,7 +51,7 @@ class CarnetPage extends StatefulWidget {
 
 class _CarnetPageState extends State<CarnetPage> {
   static const _prefKey = 'foto_carnet';
-  File? _foto;
+  Uint8List? _foto;
 
   @override
   void initState() {
@@ -61,43 +61,33 @@ class _CarnetPageState extends State<CarnetPage> {
 
   Future<void> _cargarFoto() async {
     final prefs = await SharedPreferences.getInstance();
-    final path = prefs.getString(_prefKey);
-    if (path != null && File(path).existsSync()) {
-      setState(() => _foto = File(path));
+    final b64 = prefs.getString(_prefKey);
+    if (b64 != null) {
+      try {
+        setState(() => _foto = base64Decode(b64));
+      } catch (_) {
+        await prefs.remove(_prefKey);
+      }
     }
   }
 
   Future<void> _elegirFoto(ImageSource source) async {
     final picked = await ImagePicker().pickImage(
       source: source,
-      maxWidth: 1200,
-      imageQuality: 90,
+      maxWidth: 700,
+      maxHeight: 1000,
+      imageQuality: 85,
     );
     if (picked == null) return;
 
-    // Copiamos la foto a la carpeta de la app para que no se pierda
-    final dir = await getApplicationDocumentsDirectory();
-    final destino =
-        File('${dir.path}/foto_${DateTime.now().millisecondsSinceEpoch}.jpg');
-    await File(picked.path).copy(destino.path);
-
-    await _borrarFotoAnterior();
+    // Guardamos la foto dentro de la app (funciona en Android, iOS y web)
+    final bytes = await picked.readAsBytes();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefKey, destino.path);
-    setState(() => _foto = destino);
-  }
-
-  Future<void> _borrarFotoAnterior() async {
-    final anterior = _foto;
-    if (anterior != null && anterior.existsSync()) {
-      try {
-        await anterior.delete();
-      } catch (_) {}
-    }
+    await prefs.setString(_prefKey, base64Encode(bytes));
+    setState(() => _foto = bytes);
   }
 
   Future<void> _quitarFoto() async {
-    await _borrarFotoAnterior();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_prefKey);
     setState(() => _foto = null);
@@ -182,7 +172,7 @@ class _CarnetPageState extends State<CarnetPage> {
 /// Pantalla completa en horizontal, para enseñarlo "como un DNI".
 class PantallaCompleta extends StatefulWidget {
   const PantallaCompleta({super.key, this.foto});
-  final File? foto;
+  final Uint8List? foto;
 
   @override
   State<PantallaCompleta> createState() => _PantallaCompletaState();
@@ -226,7 +216,7 @@ class _PantallaCompletaState extends State<PantallaCompleta> {
 /// El carnet, dibujado en milímetros reales (85,6 × 54 mm) y escalado.
 class Carnet extends StatefulWidget {
   const Carnet({super.key, this.foto, this.onFotoTap});
-  final File? foto;
+  final Uint8List? foto;
   final VoidCallback? onFotoTap;
 
   @override
@@ -370,8 +360,9 @@ class _CarnetState extends State<Carnet> with SingleTickerProviderStateMixin {
                               )
                             : ColorFiltered(
                                 colorFilter: _grises,
-                                child: Image.file(
+                                child: Image.memory(
                                   foto,
+                                  gaplessPlayback: true,
                                   fit: BoxFit.cover,
                                   width: double.infinity,
                                   height: double.infinity,
@@ -393,7 +384,7 @@ class _CarnetState extends State<Carnet> with SingleTickerProviderStateMixin {
                       opacity: 0.22,
                       child: ColorFiltered(
                         colorFilter: _grises,
-                        child: Image.file(foto, fit: BoxFit.cover),
+                        child: Image.memory(foto, fit: BoxFit.cover, gaplessPlayback: true),
                       ),
                     ),
                   ),
